@@ -5,6 +5,7 @@ import '../models/album.dart';
 import 'album_date_backfill.dart';
 import 'library_snapshots.dart';
 import 'library_store.dart';
+import 'person_name_backfill.dart';
 
 final libraryStoreProvider = Provider<LibraryStore>((ref) => LibraryStore());
 
@@ -34,24 +35,30 @@ class LibraryNotifier extends StateNotifier<List<Album>> {
 
   Future<void> load() async {
     final raw = await _store.load();
-    final albums = backfillMissingDates(raw);
+    // 两个幂等迁移串联：先补添加时间（1.99.69），再清洗人名换行重复（1.99.72）。
+    // 任一产生变更才写盘（identical 是「无事可做」信号），绝不每次启动都重写库文件。
+    final dated = backfillMissingDates(raw);
+    final albums = normalizeAlbumPersonNames(dated);
     state = albums;
-    // 幂等：库里没有 date<=0 就绝不写盘（identical 是 backfill 的「无事可做」信号）
     if (identical(albums, raw)) return;
-    await _snapshot('migrate-date', force: false);
+    final reason = identical(dated, raw)
+        ? 'migrate-person-names'
+        : 'migrate-date';
+    await _snapshot(reason, force: false);
     try {
       await _store.save(albums);
     } catch (e) {
       // 磁盘不可写/已满：不阻塞启动，下次启动会再试
-      debugPrint('[Migrate] date backfill save failed: $e');
+      debugPrint('[Migrate] backfill save failed ($reason): $e');
     }
   }
 
   /// 整体替换（清理失效记录后使用）
   Future<void> replaceAll(List<Album> albums) async {
     await _snapshot('replace');
-    // 备份恢复同样要补：老备份里可能没有 date，否则恢复后整库沉到 1970
-    final next = backfillMissingDates(albums);
+    // 备份恢复同样要补：老备份里可能没有 date（否则整库沉到 1970），
+    // 也可能带着换行重复的人名（否则卡片又渲染成多行）
+    final next = normalizeAlbumPersonNames(backfillMissingDates(albums));
     state = next;
     await _store.save(next);
   }

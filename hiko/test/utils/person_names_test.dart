@@ -57,4 +57,55 @@ void main() {
     const raw = '柚木つばめ \\ 逢坂成美';
     expect(splitVoiceNames(normalizeVoiceSeparators(raw)), splitVoiceNames(raw));
   });
+
+  test('1.99.72 换行也是分隔符（ID3 多值帧被 join 的真实脏数据）', () {
+    // 实测 RJ01699926 的 TPE2、RJ01727329 的 TPE1 都是这个形态
+    expect(splitVoiceNames('あくあぽけっと\nあくあぽけっと\nあくあぽけっと'),
+        ['あくあぽけっと', 'あくあぽけっと', 'あくあぽけっと']);
+    expect(splitVoiceNames('藍沢夏癒/逢坂成美\n藍沢夏癒/逢坂成美'),
+        ['藍沢夏癒', '逢坂成美', '藍沢夏癒', '逢坂成美']);
+    // \r\n（Windows 写入的标签）同样拆
+    expect(splitVoiceNames('A\r\nB'), ['A', 'B']);
+    // 换行与其它分隔符混用
+    expect(splitVoiceNames('A\nB、C'), ['A', 'B', 'C']);
+  });
+
+  test('1.99.72 cleanVoiceNames：拆分 + 去重保序 + 顿号连接', () {
+    // 重复值合并成一颗，顺序按首次出现
+    expect(cleanVoiceNames('藍沢夏癒/逢坂成美\n藍沢夏癒/逢坂成美'),
+        '藍沢夏癒、逢坂成美');
+    // A/B/A 保留首次顺序，去掉第二个 A
+    expect(cleanVoiceNames('A/B/A'), 'A、B');
+    // 幂等：已清洗的串原样返回
+    expect(cleanVoiceNames(cleanVoiceNames('A\nB\nA')), 'A、B');
+    // 单人原样；空串返回空串
+    expect(cleanVoiceNames('涼花みなせ'), '涼花みなせ');
+    expect(cleanVoiceNames(''), '');
+    // 去重后仍与拆分同源
+    expect(splitVoiceNames(cleanVoiceNames('A\nA\nB')), ['A', 'B']);
+  });
+
+  test('1.99.72 cleanCircleName：社团单值语义，换行重复合并成一颗', () {
+    // 用户报告的实况：三行重复 → 一个社团
+    expect(cleanCircleName('あくあぽけっと\nあくあぽけっと\nあくあぽけっと'),
+        'あくあぽけっと');
+    // 真正多社团仍合回一个串（不是多颗胶囊）
+    expect(cleanCircleName('A\nB'), 'A、B');
+    // 幂等；空串返回空串
+    expect(cleanCircleName(cleanCircleName('A\nA\nB')), 'A、B');
+    expect(cleanCircleName(''), '');
+    expect(cleanCircleName('あくあぽけっと'), 'あくあぽけっと');
+  });
+
+  test('1.99.72 清洗后绝不含换行（卡片渲染成多行的根因）', () {
+    const dirty = 'あくあぽけっと\nあくあぽけっと\nあくあぽけっと';
+    expect(cleanCircleName(dirty).contains('\n'), isFalse);
+    expect(cleanVoiceNames(dirty).contains('\n'), isFalse);
+    expect(cleanVoiceNames('A\r\nB').contains('\r'), isFalse);
+  });
+
+  test('1.99.72 normalizeVoiceSeparators 保持不去重（既有语义不破）', () {
+    // 重复值原样保留 —— 要去重用 cleanVoiceNames
+    expect(normalizeVoiceSeparators('A\nA'), 'A、A');
+  });
 }

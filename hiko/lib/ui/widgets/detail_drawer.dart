@@ -52,8 +52,8 @@ class _DetailDrawerState extends ConsumerState<DetailDrawer> {
   /// 1.81 社团/声优分色胶囊行：点选应用/切换筛选，点已选中胶囊取消（抽屉不关，列表同屏）。
   /// 视觉件本体在 detail_kit（与在线详情共用），此处只负责交互。
   Widget _buildPersonPills(Album album, ThemeData theme) {
-    final circle = album.albumArtist.trim();
-    final voices = splitVoiceNames(album.artist);
+    final circle = cleanCircleName(album.albumArtist);
+    final voices = splitVoiceNames(cleanVoiceNames(album.artist));
     if (circle.isEmpty && voices.isEmpty) return const SizedBox.shrink();
     Widget pill(String kind, String name, Color color) {
       final selected =
@@ -171,7 +171,7 @@ class _DetailDrawerState extends ConsumerState<DetailDrawer> {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                '${normalizeVoiceSeparators(album.artist)} · ${album.rjCode ?? '本地导入'}',
+                                '${cleanVoiceNames(album.artist)} · ${album.rjCode ?? '本地导入'}',
                                 style: M3ETheme.of(context).type.labelMedium.copyWith(
                                     color: M3ETheme.of(context)
                                         .colors

@@ -8,6 +8,7 @@ import '../models/album.dart';
 import '../models/track.dart';
 import '../utils/lyric_name.dart';
 import '../utils/natural_compare.dart';
+import '../utils/person_names.dart';
 import '../utils/repair_text.dart';
 import '../utils/rj.dart';
 import 'cover.dart';
@@ -372,9 +373,11 @@ Future<Album?> _buildAlbum(String key, List<FileMeta> files) async {
   // albumArtist 独立于 artist：取第一轨 TPE2，空则任何轨 TPE2
   final albumArtistValue = firstTpe2 ?? anyTpe2 ?? '';
   // 写库前规范化（去首尾空白/NUL）：标签里常见的尾随空格会让「同名艺术家」
-  // 在按艺术家排序时被当成两个不同的人拆开
-  final artist = artistValue ?? '本地导入';
-  final albumArtist = albumArtistValue;
+  // 在按艺术家排序时被当成两个不同的人拆开。
+  // 1.99.72 再套人名清洗：源标签里的换行重复（ID3 多值帧被 join）会让
+  // 卡片把一个社团渲染成三行重复文字；声优侧按分隔符拆并去重，社团侧单值合并。
+  final artist = cleanVoiceNames(artistValue ?? '本地导入');
+  final albumArtist = cleanCircleName(albumArtistValue);
   final rjCode = extractRjCode([
     sorted.first.path,
     sorted.first.dirPath,

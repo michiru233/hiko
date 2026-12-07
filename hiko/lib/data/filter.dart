@@ -1,5 +1,6 @@
 import '../models/album.dart';
 import '../utils/natural_compare.dart';
+import '../utils/person_names.dart';
 
 /// 搜索/筛选/排序（对应旧版 app.js filtered()）。
 /// 纯函数便于单测；「未听完」用累计进度 < 总时长判定（修正旧版用曲目数比较的怪癖）。
@@ -29,15 +30,21 @@ List<Album> filterAlbums({
     }
     if (filter == 'unplayed' && a.played >= a.totalDuration) return false;
     if (filter == 'favorite' && !a.favorite) return false;
-    // 详情页胶囊回传的社团/声优点选筛选：contains 匹配容忍旧库数据里的尾随空格
+    // 详情页胶囊回传的社团/声优点选筛选：contains 匹配容忍旧库数据里的尾随空格。
+    // 1.99.72：两端都走人名清洗 —— 源标签里的换行重复（ID3 多值帧）会让
+    // `あくあぽけっと\nあくあぽけっと` 这种串既匹配不上单个社团名，也让排序分组错乱。
     final cf = circleFilter?.trim();
     final vf = voiceFilter?.trim();
-    if (cf != null && cf.isNotEmpty && !a.albumArtist.contains(cf)) return false;
-    if (vf != null && vf.isNotEmpty && !a.artist.contains(vf)) return false;
+    if (cf != null && cf.isNotEmpty && !cleanCircleName(a.albumArtist).contains(cf)) {
+      return false;
+    }
+    if (vf != null && vf.isNotEmpty && !cleanVoiceNames(a.artist).contains(vf)) {
+      return false;
+    }
     final tf = tagFilter?.trim();
     if (tf != null && tf.isNotEmpty && !a.tags.contains(tf)) return false;
     if (q.isNotEmpty) {
-      final haystack = [a.title, a.artist, a.group, a.genre];
+      final haystack = [a.title, cleanVoiceNames(a.artist), a.group, a.genre];
       if (!haystack.any((v) => v.toLowerCase().contains(q))) return false;
     }
     return true;
@@ -74,17 +81,22 @@ List<Album> filterAlbums({
     case 'artist_asc':
       // 专辑艺术家排序：专辑数多的艺术家整组排前面（专辑数按全库入参计，不受当前筛选影响）；
       // 同数按艺术家名自然升序；albumArtist 优先、为空回退 artist，皆空排最后；同艺术家内按标题自然排序升序。
-      // 分组键 trim：旧库数据里艺术家可能带尾随空格，不 trim 会把同名艺术家拆成两组
-      String artistKey(Album a) =>
-          (a.albumArtist.isNotEmpty ? a.albumArtist : a.artist).trim();
+      // 分组键走人名清洗（1.99.72）：旧库里的尾随空格与换行重复都会把同一个
+      // 社团拆成多组 —— `あくあぽけっと\nあくあぽけっと` 会被当成另一个艺术家。
+      // 清洗是幂等纯函数，但比较器里会重复调用，按 id 缓存一份。
+      String artistKey(Album a) => a.albumArtist.isNotEmpty
+          ? cleanCircleName(a.albumArtist)
+          : cleanVoiceNames(a.artist);
+      final keyCache = <String, String>{};
+      String keyOf(Album a) => keyCache.putIfAbsent(a.id, () => artistKey(a));
       final artistCounts = <String, int>{};
       for (final a in albums) {
-        final key = artistKey(a);
+        final key = keyOf(a);
         if (key.isNotEmpty) artistCounts[key] = (artistCounts[key] ?? 0) + 1;
       }
       result.sort((a, b) {
-        final keyA = artistKey(a);
-        final keyB = artistKey(b);
+        final keyA = keyOf(a);
+        final keyB = keyOf(b);
         if (keyA.isEmpty && keyB.isEmpty) {
           return naturalCompare(a.title, b.title);
         }

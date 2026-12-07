@@ -39,6 +39,16 @@ void main() {
   bool isNamedDuration(String line) =>
       RegExp(r'const\s+Duration\s+\w+\s*=').hasMatch(line);
 
+  /// 1.99.72：参数不是**字面数字**的调用点也放行 —— 锁的意图是「时长不许写
+  /// 魔法数字」，而按距离÷速度推算出来的时长（跑马灯 `Duration(milliseconds: ms)`）
+  /// 根本没有魔法数字可具名。字面数字仍被拦，保护不削弱。
+  bool isComputedDuration(String line) {
+    final m =
+        RegExp(r'Duration\((?:milliseconds|seconds):\s*([^)]*)\)').firstMatch(line);
+    if (m == null) return false;
+    return !RegExp(r'^\s*\d').hasMatch(m.group(1)!);
+  }
+
   const forbidden = <String>[
     'HikoColors', // 旧调色板（1.99.48 已删）
     'hintColor', // Material 旧中性色
@@ -116,6 +126,7 @@ void main() {
         if (isComment(lines[i])) continue;
         if (!pattern.hasMatch(lines[i])) continue;
         if (isNamedDuration(lines[i])) continue;
+        if (isComputedDuration(lines[i])) continue;
         offenders.add('$path:${i + 1} → ${lines[i].trim()}');
       }
     }
@@ -126,6 +137,18 @@ void main() {
           '时长必须具名（动效走 M3EMotion，等待/超时用具名常量）：\n'
           '${offenders.join('\n')}',
     );
+  });
+
+  test('1.99.72 放行动态时长后，字面魔法数字仍被拦（保护不削弱）', () {
+    // 具名声明放行
+    expect(isNamedDuration('  static const Duration _endHold = Duration(milliseconds: 1500);'), isTrue);
+    // 动态推算放行（参数是标识符/表达式）
+    expect(isComputedDuration('    _controller.duration = Duration(milliseconds: ms);'), isTrue);
+    expect(isComputedDuration('    d = Duration(milliseconds: (dist / speed * 1000).round());'), isTrue);
+    // 字面数字仍拦
+    expect(isComputedDuration('    await Future.delayed(Duration(milliseconds: 300));'), isFalse);
+    expect(isComputedDuration('    t = Duration(seconds: 2);'), isFalse);
+    expect(isNamedDuration('    t = Duration(seconds: 2);'), isFalse);
   });
 
   test('字面色值只允许待在 tokens/ 里', () {

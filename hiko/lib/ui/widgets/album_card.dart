@@ -120,19 +120,21 @@ class AlbumCard extends ConsumerWidget {
                   const SizedBox(height: 4),
                   // 声优/社团分色胶囊（1.44 语义的复刻，1.99.36 用户反馈恢复）：
                   // 逐人拆分、各一颗独立胶囊；长名在胶囊内换行不溢出。
+                  // 1.99.72：两端都走人名清洗 —— 源标签里的换行重复（ID3 多值帧）
+                  // 原本会把一个社团渲染成一颗胶囊里的三行重复文字。
+                  // 声优按分隔符拆成多颗；社团是单值字段，清洗后恒为**一颗**。
                   Wrap(
                     spacing: 4,
                     runSpacing: 4,
                     children: <Widget>[
                       for (final voice
-                          in splitVoiceNames(
-                              normalizeVoiceSeparators(album.artist)))
+                          in splitVoiceNames(cleanVoiceNames(album.artist)))
                         _PersonPillMini(
                             name: voice,
                             tint: M3ESemantic.albumVoicePill(isDark)),
-                      if (_showCirclePill)
+                      if (_circleName.isNotEmpty && _circleName != _voiceName)
                         _PersonPillMini(
-                            name: album.albumArtist,
+                            name: _circleName,
                             tint: M3ESemantic.albumCirclePill(isDark)),
                     ],
                   ),
@@ -184,12 +186,11 @@ class AlbumCard extends ConsumerWidget {
     );
   }
 
-  /// 社团胶囊是否展示：为空或与声优串相同时不重复占位（沿用 1.44 去重语义）。
-  bool get _showCirclePill {
-    final circle = album.albumArtist;
-    if (circle.isEmpty) return false;
-    return circle != album.artist;
-  }
+  /// 清洗后的声优串（1.99.72）：换行/分隔符拆分 + 去重保序 + 顿号连接。
+  String get _voiceName => cleanVoiceNames(album.artist);
+
+  /// 清洗后的社团名（1.99.72）：单值语义，换行重复合并成一颗胶囊。
+  String get _circleName => cleanCircleName(album.albumArtist);
 }
 
 /// 多选角标：M3E 的选中语义是「圆形勾选」，不是自绘对勾字符。

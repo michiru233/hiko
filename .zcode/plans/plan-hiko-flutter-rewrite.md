@@ -5517,3 +5517,52 @@ M3E 收口四版（`plan-hiko-m3e-closeout-2026-10-31.md`）的最后一版，�
 
 ### 交付
 - 版本 `1.99.71+184`。
+
+## 1.99.72（2026-12-07）：人名字段换行重复清洗 + 曲目行长标题
+
+### 可见变化
+- 专辑卡/详情页/抽屉的人名胶囊不再出现「同一个名字重复三行」——源 MP3 标签里的
+  换行重复（ID3 多值帧）现在会被合并成一个名字。
+- 社团筛选、按艺术家排序、搜索在脏数据上也能正确命中，不会把一个社团拆成两组。
+- 详情页曲目行：点标题展开全文现在**真的会撑高**（之前行高硬钉 56dp，3 行以上被静默裁掉）。
+- **正在播放的那一行**长标题改为单行滚动显示完整曲名；暂停时停住不滚。
+  其余行保持两行截断 + 点标题展开。
+
+### 实现
+- **根因（实测非猜测）**：用项目同款 `MP3Parser` 读源文件确认脏数据在标签本身 ——
+  RJ01699926 的 TPE2 = `あくあぽけっと\nあくあぽけっと\nあくあぽけっと`、
+  RJ01727329 的 TPE1 = `藍沢夏癒/逢坂成美/御子柴泉\n藍沢夏癒/逢坂成美/御子柴泉`。
+  全库 96 张里 2 张中招。Hiko 侧三处放行：`normalizeTag` 只 trim 首尾（保留中间换行）、
+  `library_store.load()` 只 trim、卡片把整串塞进一颗胶囊的 `Text(softWrap: true)`。
+- `lib/utils/person_names.dart`：`voiceSplitPattern` 补 `\n` `\r`（渲染层兜底）；
+  新增 `cleanVoiceNames`（拆分 + **去重保序** + 顿号连接）与 `cleanCircleName`
+  （社团单值语义：换行切开、去重后合回**一颗**胶囊）。
+  `normalizeVoiceSeparators` 保持 1.87 的不去重语义不破（测试钉死）。
+- 新增 `lib/data/person_name_backfill.dart`：纯函数 `normalizeAlbumPersonNames`，
+  返回 `identical` 表示无事可做（仿 1.99.69 的 date backfill 模式）；
+  `LibraryNotifier.load()` / `replaceAll()`（备份恢复）串联接入，有变更才落盘并留快照。
+- 写入路径 `scanner.dart` 构造 Album 时套清洗；编辑对话框保存时也清洗
+  （否则从别处粘贴的换行会绕过两条迁移路径重新写脏）。
+- 消费端归一化（防御第三方导入/备份恢复漏网）：`filter.dart` 社团/声优筛选、搜索
+  haystack、`artist_asc` 分组键（按 id 缓存，避免比较器重复清洗）、`masonry_layout`
+  高度估算、卡片/详情页/抽屉/播放条/全屏播放页的展示位。
+- 曲目行 `HikoTrackRowM3E`：`height: 56` → `constraints: BoxConstraints(minHeight: 56)`
+  + 纵向 8dp 内边距。折叠态两行不足 56dp，行高仍恒为 56（既有布局锁不破）；
+  展开后随内容撑高。
+- 新增 `_MarqueeTrackTitle`：仅 `active` 行、且两行放不下时启用（`TextPainter` 预量，
+  **必须传 `MediaQuery.textScalerOf(context)`**）。40px/s 单向滚动，滚到头停 1.5s →
+  回起点停 1.0s → 循环。`RepaintBoundary` 包裹；`playing` 为 false 立刻停滚并
+  **保持当前偏移不跳回起点**；`MediaQuery.disableAnimations` 为 true 时完全不滚。
+  跑马灯行不拦截点击（点得动播放）。桌面与移动端共用同一组件，同步生效。
+
+### 验证
+- `flutter test`：**1120 passed / 2 skipped**（1086 + 34 条：清洗纯函数 6、迁移 8、
+  筛选排序 6、卡片渲染 4、曲目行 9、风格账本自锁 1）。
+- `flutter analyze`：**42 条 / 0 error**（无新增）。
+- 探针实测：折叠态行高 56.0 → 展开后 96.0（不再被裁、无 exception）；
+  跑马灯 600ms 走 24.0px（= 40px/s）；暂停后偏移不变；RepaintBoundary 就位。
+- 风格账本锁补 `isComputedDuration`：放行「参数非字面数字」的动态时长
+  （跑马灯按距离÷速度推算，无魔法数字可具名），**字面数字仍被拦**（附自锁用例）。
+
+### 交付
+- 版本 `1.99.72+185`。

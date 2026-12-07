@@ -5,6 +5,8 @@
 /// 数值全部照搬 1.83–1.90 的 `detail_drawer.dart`，未做任何视觉调整。
 library;
 
+import 'dart:async' show Timer;
+
 import 'package:flutter/material.dart';
 
 import '../../utils/time.dart';
@@ -414,13 +416,31 @@ String hikoTrackDisplayName(String name) {
   return stripped.isEmpty ? name : stripped;
 }
 
-/// 曲目行内标题：默认最多两行，点标题展开全文、再点收起（1.99.12）。
-/// 点标题不再触发行播放（内层手势赢过行 InkWell）——播放仍走左侧圆钮。
+/// 曲目行内标题（1.99.12 展开；1.99.72 跑马灯 + 行高自适应）。
+///
+/// 两种模式：
+/// - **普通行**：默认最多两行，点标题展开全文、再点收起。展开时父级行高从
+///   `minHeight: 56` 自适应撑高（1.99.72 之前行高硬钉 56dp，展开后 3 行以上
+///   会被静默裁掉 —— 探针实测行高不变且不报 overflow，等于「点了没反应」）。
+/// - **正在播放行**（[marquee] 为 true）：两行放不下时改走单行跑马灯，把完整
+///   曲名滚出来；放得下就退回普通两行，保持与邻行一致的节奏。
+///   [scrolling] 跟随播放状态：暂停即停滚，静止时不重绘。
 class _ExpandableTrackTitle extends StatefulWidget {
-  const _ExpandableTrackTitle({required this.name, required this.style});
+  const _ExpandableTrackTitle({
+    required this.name,
+    required this.style,
+    this.marquee = false,
+    this.scrolling = false,
+  });
 
   final String name;
   final TextStyle style;
+
+  /// 是否为「正在播放」行（启用跑马灯）。
+  final bool marquee;
+
+  /// 播放中才滚；暂停时停住（省电，也避免静止画面持续重绘）。
+  final bool scrolling;
 
   @override
   State<_ExpandableTrackTitle> createState() => _ExpandableTrackTitleState();
@@ -435,17 +455,221 @@ class _ExpandableTrackTitleState extends State<_ExpandableTrackTitle> {
     if (oldWidget.name != widget.name) _expanded = false;
   }
 
+  /// 两行是否放得下。预量必须传 `MediaQuery.textScalerOf(context)`，
+  /// 否则用户调大系统字号后判定会错（既有约定，见在线外观的 TextPainter 坑）。
+  bool _fitsInTwoLines(BuildContext context, double maxWidth) {
+    final painter = TextPainter(
+      text: TextSpan(text: widget.name, style: widget.style),
+      maxLines: 2,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: maxWidth);
+    return !painter.didExceedMaxLines;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _expanded = !_expanded),
-      child: Text(
-        widget.name,
-        maxLines: _expanded ? null : 2,
-        overflow: _expanded ? null : TextOverflow.ellipsis,
-        style: widget.style,
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        if (widget.marquee && maxWidth.isFinite && maxWidth > 0) {
+          if (!_fitsInTwoLines(context, maxWidth)) {
+            // 跑马灯行不拦截点击：全文已经在滚，再套一层「点标题展开」只会
+            // 让用户点不动播放 —— 点击直接落到行上（播放/暂停）。
+            return _MarqueeTrackTitle(
+              key: const ValueKey<String>('hiko-track-marquee'),
+              name: widget.name,
+              style: widget.style,
+              scrolling: widget.scrolling,
+            );
+          }
+        }
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Text(
+            widget.name,
+            maxLines: _expanded ? null : 2,
+            overflow: _expanded ? null : TextOverflow.ellipsis,
+            style: widget.style,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 正在播放行的单行跑马灯（1.99.72）。
+///
+/// 行为：滚到头停 1.5s → 回到起点停 1.0s → 循环。单向回跳比往返（ping-pong）
+/// 更常见，也更容易读完。速度 40px/s（再快就成噪音）。
+///
+/// 三条硬约束：
+/// - `RepaintBoundary` 包住：位移每帧都变，不能让整行跟着重绘（项目动效约定）；
+/// - [scrolling] 为 false（暂停）立刻停滚并保持当前偏移，不跳回起点；
+/// - `MediaQuery.disableAnimations` 为 true（系统「减弱动态效果」）时完全不滚，
+///   退回左对齐截断。
+class _MarqueeTrackTitle extends StatefulWidget {
+  const _MarqueeTrackTitle({
+    super.key,
+    required this.name,
+    required this.style,
+    required this.scrolling,
+  });
+
+  final String name;
+  final TextStyle style;
+  final bool scrolling;
+
+  @override
+  State<_MarqueeTrackTitle> createState() => _MarqueeTrackTitleState();
+}
+
+class _MarqueeTrackTitleState extends State<_MarqueeTrackTitle>
+    with SingleTickerProviderStateMixin {
+  /// 滚动速度（像素/秒）。
+  static const double _speed = 40.0;
+
+  /// 滚到头停留时长。
+  static const Duration _endHold = Duration(milliseconds: 1500);
+
+  /// 回到起点后停留时长。
+  static const Duration _startHold = Duration(milliseconds: 1000);
+
+  late final AnimationController _controller;
+  Timer? _holdTimer;
+
+  /// 可滚动距离（文本宽 − 可用宽）；<=0 表示其实放得下，不滚。
+  double _distance = 0;
+
+  /// 当前是否处于「应该滚」的状态（播放中 + 超长 + 未减弱动效）。
+  bool _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this);
+    _controller.addStatusListener(_onStatus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _MarqueeTrackTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.name != widget.name) {
+      _reset();
+    }
+    if (oldWidget.scrolling != widget.scrolling) {
+      _syncRunning();
+    }
+  }
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _reset() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _controller.stop();
+    _controller.value = 0;
+    _running = false;
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    if (!mounted || !_running) return;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(_endHold, () {
+      if (!mounted || !_running) return;
+      // 瞬间回起点（不做回滚动画：那会让文字倒着走一遍，反而更难读）
+      _controller.value = 0;
+      _holdTimer = Timer(_startHold, () {
+        if (!mounted || !_running) return;
+        _startCycle();
+      });
+    });
+  }
+
+  void _startCycle() {
+    if (!mounted || !_running || _distance <= 0) return;
+    final ms = (_distance / _speed * 1000).round().clamp(1, 60000);
+    _controller.duration = Duration(milliseconds: ms);
+    _controller.forward(from: 0);
+  }
+
+  /// 依据当前条件决定滚不滚；条件变化时（播放/暂停、可用宽度变化）调用。
+  void _syncRunning() {
+    final shouldRun = widget.scrolling && _distance > 0 && !_reduceMotion;
+    if (shouldRun == _running) return;
+    _running = shouldRun;
+    if (!shouldRun) {
+      // 暂停：停在原地，不跳回起点（跳回等于标题突然变一截）
+      _holdTimer?.cancel();
+      _holdTimer = null;
+      _controller.stop();
+      return;
+    }
+    _holdTimer?.cancel();
+    _startCycle();
+  }
+
+  bool _reduceMotion = false;
+
+  @override
+  Widget build(BuildContext context) {
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final painter = TextPainter(
+          text: TextSpan(text: widget.name, style: widget.style),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final distance = painter.width - maxWidth;
+        if (distance != _distance) {
+          _distance = distance;
+          // 可用宽度变化（窗口缩放/旋转）后重新决策
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _syncRunning();
+          });
+        } else {
+          _syncRunning();
+        }
+
+        if (_reduceMotion || distance <= 0) {
+          return Text(
+            widget.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: widget.style,
+          );
+        }
+
+        return ClipRect(
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) => Transform.translate(
+                offset: Offset(-_controller.value * distance, 0),
+                child: child,
+              ),
+              child: Text(
+                widget.name,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.visible,
+                style: widget.style,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -504,8 +728,10 @@ class HikoTrackRowM3E extends StatelessWidget {
         stateLayerColor: active ? onActive : colors.onSurface,
         child: AnimatedContainer(
           duration: M3ETheme.of(context).motion.stateLayerDuration,
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
+          // 1.99.72：`height: 56` → `minHeight: 56`。折叠态两行文字不足 56dp，
+          // 行高仍恒为 56（既有布局锁不变）；点标题展开后随内容撑高，不再被裁。
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: active ? colors.secondaryContainer : Colors.transparent,
             borderRadius: M3EShape.radius(M3EShape.lg),
@@ -523,6 +749,9 @@ class HikoTrackRowM3E extends StatelessWidget {
               Expanded(
                 child: _ExpandableTrackTitle(
                   name: hikoTrackDisplayName(name),
+                  // 正在播放行才跑马灯；其余行保持两行截断 + 点标题展开。
+                  marquee: active,
+                  scrolling: playing,
                   style: type.bodyMedium.copyWith(
                     color: active ? onActive : colors.onSurface,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,

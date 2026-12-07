@@ -36,8 +36,10 @@ class AlbumDetailScreen extends ConsumerStatefulWidget {
 class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
   int _selectedTabIndex = 0; // 0: 曲目列表, 1: 歌词字幕
 
-  /// 声优串拆分：走共享实现，与桌面详情抽屉同源（1.87 删掉本地重复正则）
-  List<String> _voiceNames(Album album) => splitVoiceNames(album.artist);
+  /// 声优串拆分：走共享实现，与桌面详情抽屉同源（1.87 删掉本地重复正则）。
+  /// 1.99.72 起先清洗再拆 —— 源标签里的换行重复会把同一个人拆成三颗胶囊。
+  List<String> _voiceNames(Album album) =>
+      splitVoiceNames(cleanVoiceNames(album.artist));
 
   @override
   Widget build(BuildContext context) {
@@ -164,7 +166,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
     String? rj,
     int progress,
   ) {
-    final circle = album.albumArtist.trim();
+    final circle = cleanCircleName(album.albumArtist);
     final voices = _voiceNames(album);
     final type = M3ETheme.of(context).type;
     final colors = M3ETheme.of(context).colors;
@@ -183,7 +185,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen> {
         const SizedBox(height: 8),
         Text(
           [
-            if (album.artist.isNotEmpty) album.artist,
+            if (album.artist.isNotEmpty) cleanVoiceNames(album.artist),
             if (rj != null) rj,
             if (album.totalDuration > 0) formatDuration(album.totalDuration),
           ].join(' · '),

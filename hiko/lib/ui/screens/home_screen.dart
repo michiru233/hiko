@@ -27,6 +27,7 @@ import '../../playback/playback_controller.dart';
 import '../../playback/playback_rules.dart';
 import '../../platform/platform_service.dart';
 import '../../utils/masonry_layout.dart';
+import '../../utils/person_names.dart';
 import '../../utils/rj.dart';
 import '../../utils/time.dart';
 import '../covers/cover_art.dart';
@@ -2413,8 +2414,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           album.id,
           (a) => a.copyWith(
             title: title,
-            artist: artistController.text.trim(),
-            albumArtist: circleController.text.trim(),
+            // 1.99.72：保存时走人名清洗，否则从别处粘贴进来的换行重复
+            // 会绕过 scanner/load 两条迁移路径，重新把脏数据写回库。
+            artist: cleanVoiceNames(artistController.text),
+            albumArtist: cleanCircleName(circleController.text),
           ),
         );
     _showToast('已更新作品信息');

@@ -17,6 +17,7 @@ import '../../playback/gain_chain.dart';
 import '../../playback/playback_controller.dart';
 import '../../playback/playback_rules.dart';
 import '../../playback/sleep_timer.dart';
+import '../../utils/person_names.dart';
 import '../../utils/time.dart';
 import '../covers/cover_art.dart';
 import '../covers/cover_color.dart';
@@ -481,7 +482,7 @@ class _FullscreenPlayerScreenState extends ConsumerState<FullscreenPlayerScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            album.artist,
+            cleanVoiceNames(album.artist),
             style: context.m3eType.bodyMedium.copyWith(
               color: context.m3eColors.onSurfaceVariant,
             ),

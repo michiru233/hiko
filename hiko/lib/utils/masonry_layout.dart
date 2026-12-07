@@ -1,4 +1,5 @@
 import '../models/album.dart';
+import 'person_names.dart';
 
 /// A lightweight estimate of the layout produced by SliverMasonryGrid.
 /// It is used only to get close enough for a lazy grid jump; ensureVisible
@@ -116,10 +117,13 @@ double estimateAlbumCardHeight(
   if (width <= 0) return 0;
   final innerWidth = (width - 4).clamp(1.0, double.infinity);
   final titleLines = _wrappedLines(album.title, innerWidth, 13, maxLines: 4);
+  // 1.99.72：估算高度前先清洗人名 —— 换行重复会让 `_wrapPills` 把一个社团
+  // 算成好几行的宽度，卡片高度估高、瀑布流排版跟着错位。
+  final artist = cleanVoiceNames(album.artist);
+  final circle = cleanCircleName(album.albumArtist);
   final artistLines = _wrapPills([
-    album.artist,
-    if (album.albumArtist.isNotEmpty && album.albumArtist != album.artist)
-      album.albumArtist,
+    artist,
+    if (circle.isNotEmpty && circle != artist) circle,
   ], innerWidth);
   final detailLines = _wrapPills([
     album.rjCode ?? '本地导入',

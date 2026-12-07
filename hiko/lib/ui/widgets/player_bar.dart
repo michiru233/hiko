@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/album.dart';
 import '../../playback/playback_controller.dart';
+import '../../utils/person_names.dart';
 import '../../utils/time.dart';
 import '../covers/cover_art.dart';
 import '../m3e/m3e.dart';
@@ -214,7 +215,7 @@ class _PlayerBarState extends ConsumerState<PlayerBar> {
         ),
         const SizedBox(height: 1),
         Text(
-          track == null ? '' : '${album?.artist ?? ''} · ${track.name}',
+          track == null ? '' : '${cleanVoiceNames(album?.artist ?? '')} · ${track.name}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: type.bodySmall.copyWith(color: colors.onSurfaceVariant),
